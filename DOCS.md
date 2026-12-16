@@ -18,8 +18,7 @@ src/
     Editor.jsx       drag & drop / tap-to-move editing, the "In the box" tray, drag ghost
     Tiles.jsx        picture tile for each terrain (trees, sheep, wheat, bricks, peaks, ...)
   i18n.js            all page text in English and Portuguese (PT-PT); t(key, values)
-    Stats.jsx        production per resource and the piece list
-    HowItWorks.jsx   the explainer shown on the page
+    Stats.jsx        production per resource, shown only in "Cheating mode"
   App.jsx            controls, state, map code, history, link
   main.jsx           mounts the app
 test/generate.test.js

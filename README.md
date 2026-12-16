@@ -63,6 +63,7 @@ Balance rules the user can turn on or off:
 - Terrain hexes drawn as picture tiles; names can be shown with "Show terrain names".
 - Custom maps: "Edit this map" turns any generated map into a custom one. Drag a hex, number or harbor onto another to swap them (or tap one, then tap where it goes); drag pieces off the board to put them back in the box; "Empty the board" starts from scratch with every piece in the "In the box" tray. Only the pieces in your set can be used. Undo, discard and a rule check (shown as a warning, never a block) come with it.
 - Right-panel sections (Your pieces, Other expansions, Balance rules, My maps, Load a map) start closed and open or shut by clicking their title; the page remembers which you opened in this browser.
+- Cheating mode (in "Load a map and view"): off by default. Turning it on shows production by resource and the "Mark the richest corner" option; with it off, nothing shows under the map.
 - My maps: save any map (generated or custom) under a name. Saved maps stay in this browser only (no accounts yet).
 
 ## Run it

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Board from './components/Board.jsx';
 import Stats from './components/Stats.jsx';
-import HowItWorks from './components/HowItWorks.jsx';
 import { generateMap, DEFAULT_RULES } from './engine/generate.js';
 import { encodeMap, decodeMap } from './engine/code.js';
 import { randomSeed } from './engine/random.js';
@@ -39,6 +38,7 @@ function initialState(saved) {
     ck: stored?.ck ?? false,
     showBest: stored?.showBest ?? true,
     showNames: stored?.showNames ?? false,
+    cheat: stored?.cheat ?? false,
     reveal: stored?.reveal ?? false,
     lang: stored?.lang ?? defaultLang(),
     seed: randomSeed(),
@@ -116,11 +116,11 @@ export default function App({ saved }) {
   useEffect(() => {
     hot?.snapshot?.(() => s);
     try {
-      const { ext56, seafarers, explorers, rules, ck, showBest, showNames, reveal, lang } = s;
+      const { ext56, seafarers, explorers, rules, ck, showBest, showNames, cheat, reveal, lang } = s;
       // An open custom map is kept too, so a reload doesn't lose it.
       localStorage.setItem(
         STORE,
-        JSON.stringify({ ext56, seafarers, explorers, rules, ck, showBest, showNames, reveal, lang, customCode: s.custom ? encodeCustom(s.custom) : null }),
+        JSON.stringify({ ext56, seafarers, explorers, rules, ck, showBest, showNames, cheat, reveal, lang, customCode: s.custom ? encodeCustom(s.custom) : null }),
       );
     } catch {}
     document.documentElement.lang = s.lang === 'pt' ? 'pt-PT' : 'en';
@@ -233,7 +233,7 @@ export default function App({ saved }) {
         <section className="stage">
           <Board
             map={map}
-            showBest={s.showBest && !s.editing}
+            showBest={s.cheat && s.showBest && !s.editing}
             showNames={s.showNames}
             reveal={s.reveal}
             editing={s.editing}
@@ -430,18 +430,24 @@ export default function App({ saved }) {
               />
               <button type="submit">{t('load')}</button>
             </form>
-            <Check id="best" checked={s.showBest} onChange={(v) => update({ showBest: v })}>
-              {t('showBest')}
-            </Check>
             <Check id="names" checked={s.showNames} onChange={(v) => update({ showNames: v })}>
               {t('showNames')}
             </Check>
+            <Check id="cheat" checked={s.cheat} onChange={(v) => update({ cheat: v })}>
+              {t('cheat')}
+            </Check>
+            {s.cheat ? (
+              <Check id="best" checked={s.showBest} onChange={(v) => update({ showBest: v })}>
+                {t('showBest')}
+              </Check>
+            ) : (
+              <p className="hint">{t('cheatHint')}</p>
+            )}
           </Section>
         </aside>
       </main>
 
-      <Stats map={map} t={t} />
-      <HowItWorks t={t} />
+      {s.cheat && <Stats map={map} t={t} />}
       <footer>{t('footer')}</footer>
     </>
   );
