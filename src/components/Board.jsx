@@ -47,7 +47,7 @@ function Token({ n, x, y }) {
   );
 }
 
-export default function Board({ map, showBest, showNames, reveal, t: tr }) {
+export default function Board({ map, showBest, showNames, reveal, editing, selected, t: tr }) {
   const { hexes, harbors, board, stats, fishing = [] } = map;
   const sea = useMemo(() => seaRing(hexes), [hexes]);
   const xs = sea.map((h) => h.x);
@@ -58,14 +58,15 @@ export default function Board({ map, showBest, showNames, reveal, t: tr }) {
   const minY = (Math.min(...ys) - 1.1) * S;
   const maxY = (Math.max(...ys) + 1.1) * S;
   const best = showBest && stats.bestCorner != null ? board.vertices[stats.bestCorner] : null;
-  const zoom = useZoom({ x: minX, y: minY, w: maxX - minX, h: maxY - minY });
+  const zoom = useZoom({ x: minX, y: minY, w: maxX - minX, h: maxY - minY }, editing);
+  const isSel = (type, id) => selected && selected.type === type && selected.id === id;
   const v = zoom.view;
 
   return (
     <div className="boardwrap">
     <svg
       ref={zoom.ref}
-      className={zoom.k > 1 ? 'board zoomed' : 'board'}
+      className={`board${zoom.k > 1 ? ' zoomed' : ''}${editing ? ' editing' : ''}`}
       viewBox={`${v.x} ${v.y} ${v.w} ${v.h}`}
       role="img"
       aria-label={tr('boardLabel')}
@@ -77,14 +78,23 @@ export default function Board({ map, showBest, showNames, reveal, t: tr }) {
       {hexes.map((h) => {
         const x = h.x * S;
         const y = h.y * S;
-        const hidden = !reveal && (h.region === 'north' || h.region === 'south');
+        const hidden = !reveal && !editing && (h.region === 'north' || h.region === 'south');
         const tile = hidden ? (h.region === 'north' ? 'fogNorth' : 'fogSouth') : h.terrain;
-        const name = hidden ? tr('hiddenSea') : tr('t.' + h.terrain);
+        const name = hidden ? tr('hiddenSea') : h.terrain ? tr('t.' + h.terrain) : '';
         return (
-          <g key={h.id} className={`hex ${tile}`}>
-            <title>{!hidden && h.token != null ? `${name} ${h.token}` : name}</title>
-            <use href={`#tile-${tile}`} x={x} y={y} />
-            {!hidden && h.token != null && <Token n={h.token} x={x} y={y} />}
+          <g key={h.id} className={`hex ${tile ?? 'empty'}${isSel('hex', h.id) ? ' sel' : ''}`} data-hex={h.id}>
+            <title>{tile == null ? tr('emptySpot') : !hidden && h.token != null ? `${name} ${h.token}` : name}</title>
+            {tile == null ? (
+              <polygon className="emptyspot" points={hexPoints(x, y, S * 0.9)} />
+            ) : (
+              <use href={`#tile-${tile}`} x={x} y={y} />
+            )}
+            {isSel('hex', h.id) && <polygon className="selring" points={hexPoints(x, y, S * 0.9)} />}
+            {!hidden && h.token != null && (
+              <g data-token={h.id} className={isSel('token', h.id) ? 'tokwrap sel' : 'tokwrap'}>
+                <Token n={h.token} x={x} y={y} />
+              </g>
+            )}
             {!hidden && h.fish != null && (
               <g className="die">
                 <rect x={x - 11} y={y - 11} width="22" height="22" rx="4" />
@@ -94,7 +104,7 @@ export default function Board({ map, showBest, showNames, reveal, t: tr }) {
             {!hidden && h.spice && (
               <text x={x} y={y + 4} textAnchor="middle" className="spicekind">{tr('spice.' + h.spice)}</text>
             )}
-            {showNames && !hidden && h.terrain !== 'sea' && (
+            {showNames && !hidden && h.terrain && h.terrain !== 'sea' && (
               <text x={x} y={y + S * 0.74} textAnchor="middle" className="tlabel">
                 {name}
               </text>
@@ -113,7 +123,11 @@ export default function Board({ map, showBest, showNames, reveal, t: tr }) {
         const py = (hb.edge.my + (dy / len) * 0.62) * S;
         const t = hb.kind === 'any' ? null : TERRAINS[hb.kind];
         return (
-          <g key={`h${i}`} className={['forest', 'hills', 'mountains'].includes(hb.kind) ? 'harbor dark' : 'harbor'}>
+          <g
+            key={`h${i}`}
+            data-harbor={i}
+            className={`${['forest', 'hills', 'mountains'].includes(hb.kind) ? 'harbor dark' : 'harbor'}${isSel('harbor', i) ? ' sel' : ''}`}
+          >
             <line x1={va.x * S} y1={va.y * S} x2={px} y2={py} />
             <line x1={vb.x * S} y1={vb.y * S} x2={px} y2={py} />
             <circle cx={px} cy={py} r={S * 0.34} fill={t ? t.color : '#fbf6e9'} />
@@ -177,8 +191,10 @@ export default function Board({ map, showBest, showNames, reveal, t: tr }) {
 // Zoom and pan inside the board: mouse wheel or pinch to zoom, drag to move,
 // buttons for both. The view never leaves the board.
 const MAX_ZOOM = 5;
-function useZoom(base) {
+function useZoom(base, editing) {
   const ref = useRef(null);
+  const editRef = useRef(editing);
+  editRef.current = editing;
   const [z, setZ] = useState({ k: 1, cx: 0.5, cy: 0.5 }); // centre as a fraction of the board
   const key = `${base.x}|${base.y}|${base.w}|${base.h}`;
   useEffect(() => setZ({ k: 1, cx: 0.5, cy: 0.5 }), [key]);
@@ -222,6 +238,8 @@ function useZoom(base) {
     const pts = new Map();
     let last = null;
     const onDown = (e) => {
+      // While editing, pieces are dragged, not the board.
+      if (editRef.current && e.target.closest('[data-hex],[data-harbor]')) return;
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       last = null;

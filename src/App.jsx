@@ -6,6 +6,18 @@ import { generateMap, DEFAULT_RULES } from './engine/generate.js';
 import { encodeMap, decodeMap } from './engine/code.js';
 import { randomSeed } from './engine/random.js';
 import { LANGS, makeT, defaultLang } from './i18n.js';
+import { customFromMap, blankCustom, evaluateCustom, encodeCustom, decodeCustom, boardSwitches } from './engine/custom.js';
+import { useEditing, Tray, Ghost } from './components/Editor.jsx';
+import { isShort, shortCodeFor, fullCodeFor } from './online.js';
+
+const SAVED = 'hexmap.saved.v1';
+function readSaved() {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED) || '[]');
+  } catch {
+    return [];
+  }
+}
 
 const STORE = 'hexmap.v1';
 // Older saves held a player count; 5 or 6 meant the extension board.
@@ -14,13 +26,15 @@ const boardOf = (o) => ({ ext56: extOf(o), seafarers: !!o?.seafarers, explorers:
 const hot = typeof window !== 'undefined' ? window.claude?.hot : undefined;
 
 function initialState(saved) {
-  if (saved?.seed) return { lang: defaultLang(), ...saved, ...boardOf(saved) };
+  if (saved?.seed) return { lang: defaultLang(), custom: null, undo: [], ...saved, ...boardOf(saved), editing: false };
   let stored = null;
   try {
     stored = JSON.parse(localStorage.getItem(STORE) || 'null');
   } catch {}
+  const c = stored?.customCode ? decodeCustom(stored.customCode) : null;
   return {
     ...boardOf(stored),
+    ...(c ? boardSwitches(c.mode) : {}),
     rules: { ...DEFAULT_RULES, ...(stored?.rules || {}) },
     ck: stored?.ck ?? false,
     showBest: stored?.showBest ?? true,
@@ -29,6 +43,9 @@ function initialState(saved) {
     lang: stored?.lang ?? defaultLang(),
     seed: randomSeed(),
     history: [],
+    custom: c,
+    undo: [],
+    editing: false,
   };
 }
 
@@ -60,18 +77,51 @@ export default function App({ saved }) {
   const [s, setS] = useState(() => initialState(saved));
   const [codeInput, setCodeInput] = useState('');
   const [msg, setMsg] = useState('');
+  const [savedMaps, setSavedMaps] = useState(readSaved);
+  const [saveName, setSaveName] = useState('');
+  // Short online code for the open custom map: { full, short } once the server answers.
+  const [short, setShort] = useState(null);
   const t = useMemo(() => makeT(s.lang), [s.lang]);
-  const map = useMemo(
+  const generated = useMemo(
     () => generateMap({ ext56: s.ext56, seafarers: s.seafarers, explorers: s.explorers, seed: s.seed, rules: s.rules }),
     [s.ext56, s.seafarers, s.explorers, s.seed, s.rules],
   );
-  const code = encodeMap({ ext56: s.ext56, seafarers: s.seafarers, explorers: s.explorers, seed: s.seed, rules: map.rules });
+  // A custom map is checked against the current rules as it changes.
+  const custom = s.custom ? { ...s.custom, rules: { ...s.custom.rules, ...s.rules } } : null;
+  const map = useMemo(() => (custom ? evaluateCustom(custom) : generated), [custom && JSON.stringify(custom), generated]);
+  const code = custom
+    ? encodeCustom(custom)
+    : encodeMap({ ext56: s.ext56, seafarers: s.seafarers, explorers: s.explorers, seed: s.seed, rules: generated.rules });
+
+  // A finished custom map gets a short code from the server; the full code stays as the fallback.
+  useEffect(() => {
+    if (!custom || s.editing) return;
+    let live = true;
+    const t0 = setTimeout(() => {
+      shortCodeFor(code)
+        .then((sc) => live && setShort({ full: code, short: sc }))
+        .catch(() => {});
+    }, 600);
+    return () => {
+      live = false;
+      clearTimeout(t0);
+    };
+  }, [custom && code, s.editing]);
+  const shown = custom && short?.full === code ? short.short : code;
+
+  // Editing: every change goes through commit, which keeps an undo list.
+  const commit = (next) => setS((p) => ({ ...p, custom: next, undo: [...p.undo, p.custom].slice(-60) }));
+  const { selected, ghost } = useEditing(s.editing, custom, commit, t);
 
   useEffect(() => {
     hot?.snapshot?.(() => s);
     try {
       const { ext56, seafarers, explorers, rules, ck, showBest, showNames, reveal, lang } = s;
-      localStorage.setItem(STORE, JSON.stringify({ ext56, seafarers, explorers, rules, ck, showBest, showNames, reveal, lang }));
+      // An open custom map is kept too, so a reload doesn't lose it.
+      localStorage.setItem(
+        STORE,
+        JSON.stringify({ ext56, seafarers, explorers, rules, ck, showBest, showNames, reveal, lang, customCode: s.custom ? encodeCustom(s.custom) : null }),
+      );
     } catch {}
     document.documentElement.lang = s.lang === 'pt' ? 'pt-PT' : 'en';
     document.title = t('title');
@@ -79,27 +129,81 @@ export default function App({ saved }) {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }, [s, t]);
 
-  const update = (patch) => setS((p) => ({ ...p, ...patch }));
-  const setRule = (k, v) => setS((p) => ({ ...p, rules: { ...p.rules, [k]: v } }));
+  const noCustom = { custom: null, undo: [], editing: false };
+  // Changing which pieces are used starts a fresh map.
+  const update = (patch) =>
+    setS((p) => ({ ...p, ...patch, ...(['ext56', 'seafarers', 'explorers'].some((k) => k in patch) ? noCustom : {}) }));
+  const setRule = (k, v) =>
+    setS((p) => ({ ...p, rules: { ...p.rules, [k]: v }, ...(k === 'tb' || k === 'gold' ? noCustom : {}) }));
   const remember = (p) => [...p.history, code].slice(-30);
-  const newMap = () => setS((p) => ({ ...p, seed: randomSeed(), history: remember(p) }));
+  const newMap = () => setS((p) => ({ ...p, ...noCustom, seed: randomSeed(), history: remember(p) }));
+  // Any code: a custom map or a generated one.
+  const fromCode = (str) => {
+    const c = decodeCustom(str);
+    if (c) return { ...boardSwitches(c.mode), rules: { ...DEFAULT_RULES, ...c.rules }, custom: c, undo: [], editing: false };
+    const d = decodeMap(str);
+    return d ? { ...d, ...noCustom } : null;
+  };
   const back = () =>
     setS((p) => {
       const h = [...p.history];
-      const d = decodeMap(h.pop());
+      const d = fromCode(h.pop());
       return d ? { ...p, ...d, history: h } : p;
     });
-  const load = (e) => {
-    e.preventDefault();
-    const d = decodeMap(codeInput);
+  const loadCode = (str) => {
+    if (isShort(str)) {
+      setMsg(t('looking'));
+      fullCodeFor(str)
+        .then((full) => {
+          if (!full) return setMsg(t('noMap'));
+          const d = fromCode(full);
+          if (!d) return setMsg(t('badCode'));
+          setShort({ full, short: str.trim() });
+          setS((p) => ({ ...p, ...d, history: remember(p) }));
+          setMsg(t('loaded'));
+        })
+        .catch(() => setMsg(t('offline')));
+      return true;
+    }
+    const d = fromCode(str);
     if (!d) return setMsg(t('badCode'));
     setS((p) => ({ ...p, ...d, history: remember(p) }));
-    setCodeInput('');
     setMsg(t('loaded'));
+    return true;
+  };
+  const load = (e) => {
+    e.preventDefault();
+    if (loadCode(codeInput)) setCodeInput('');
+  };
+  const startEdit = () =>
+    setS((p) => ({ ...p, custom: p.custom || customFromMap(generated), editing: true }));
+  const undo = () =>
+    setS((p) => (p.undo.length ? { ...p, custom: p.undo[p.undo.length - 1], undo: p.undo.slice(0, -1) } : p));
+  const emptyBoard = () => commit(blankCustom(custom || customFromMap(generated)));
+  const discard = () => setS((p) => ({ ...p, ...noCustom }));
+  const saveMap = (e) => {
+    e.preventDefault();
+    const name = saveName.trim() || `${t('mapWord')} ${savedMaps.length + 1}`;
+    const list = [{ name, code, when: Date.now() }, ...savedMaps.filter((m) => m.code !== code)].slice(0, 100);
+    setSavedMaps(list);
+    try {
+      localStorage.setItem(SAVED, JSON.stringify(list));
+      setMsg(t('savedMsg', { name }));
+    } catch {
+      setMsg(t('saveFail'));
+    }
+    setSaveName('');
+  };
+  const deleteSaved = (c) => {
+    const list = savedMaps.filter((m) => m.code !== c);
+    setSavedMaps(list);
+    try {
+      localStorage.setItem(SAVED, JSON.stringify(list));
+    } catch {}
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(shown);
       setMsg(t('copied'));
     } catch {
       setMsg(t('copyBlocked'));
@@ -127,8 +231,38 @@ export default function App({ saved }) {
 
       <main className="layout">
         <section className="stage">
-          <Board map={map} showBest={s.showBest} showNames={s.showNames} reveal={s.reveal} t={t} />
-          <p className="hint">{t('zoomHint')}</p>
+          <Board
+            map={map}
+            showBest={s.showBest && !s.editing}
+            showNames={s.showNames}
+            reveal={s.reveal}
+            editing={s.editing}
+            selected={selected}
+            t={t}
+          />
+          <p className="hint">{t(s.editing ? 'editHint' : 'zoomHint')}</p>
+          {s.editing ? (
+            <>
+              <div className="editbar">
+                <strong>{t('editing')}</strong>
+                <button onClick={undo} disabled={!s.undo.length}>
+                  {t('undo')}
+                </button>
+                <button onClick={emptyBoard}>{t('emptyBoard')}</button>
+                <button onClick={discard}>{t('discard')}</button>
+                <button className="primary" onClick={() => update({ editing: false })}>
+                  {t('doneEditing')}
+                </button>
+              </div>
+              <Tray left={map.left} selected={selected} t={t} />
+            </>
+          ) : (
+            <div className="stagebar">
+              <button onClick={startEdit}>{t(custom ? 'editAgain' : 'editMap')}</button>
+              {custom && <span className="badge">{t('customBadge')}</span>}
+            </div>
+          )}
+          <Ghost ghost={ghost} />
           <div className="stagebar">
             <button className="primary" onClick={newMap}>
               {t('newMap')}
@@ -137,7 +271,7 @@ export default function App({ saved }) {
               {t('prevMap')}
             </button>
             <span className="code" title={t('mapCode')}>
-              {code}
+              {shown}
             </span>
             <button onClick={copy}>{t('copyCode')}</button>
           </div>
@@ -147,13 +281,15 @@ export default function App({ saved }) {
             </p>
           )}
           {map.violations.length > 0 && (
-            <p className="warn">{t('tooStrict', { list: map.violations.map((v) => t('v.' + v)).join(', ') })}</p>
+            <p className="warn">
+              {t(map.custom ? 'customBreaks' : 'tooStrict', { list: map.violations.map((v) => t('v.' + v)).join(', ') })}
+            </p>
           )}
+          {map.custom && map.violations.length === 0 && <p className="msg">{t('customOk')}</p>}
         </section>
 
         <aside className="panel">
-          <fieldset>
-            <legend>{t('yourPieces')}</legend>
+          <Section id="yourPieces" title={t('yourPieces')} t={t}>
             <div className="seg two">
               <button aria-pressed={!s.ext56} onClick={() => update({ ext56: false })}>
                 {t('baseGame')}
@@ -163,10 +299,9 @@ export default function App({ saved }) {
               </button>
             </div>
             <p className="hint">{piecesHint}</p>
-          </fieldset>
+          </Section>
 
-          <fieldset>
-            <legend>{t('otherExp')}</legend>
+          <Section id="otherExp" title={t('otherExp')} t={t}>
             <Check id="xck" checked={s.ck} onChange={(v) => update({ ck: v })}>
               {t('ck')}
             </Check>
@@ -200,10 +335,9 @@ export default function App({ saved }) {
                 </Check>
               </>
             )}
-          </fieldset>
+          </Section>
 
-          <fieldset>
-            <legend>{t('rulesTitle')}</legend>
+          <Section id="rulesTitle" title={t('rulesTitle')} t={t}>
             <Check id="rRed" checked={r.noAdjacentRed} onChange={(v) => setRule('noAdjacentRed', v)}>
               {t('rRed')}
             </Check>
@@ -258,10 +392,34 @@ export default function App({ saved }) {
             <button className="link" onClick={() => update({ rules: { ...DEFAULT_RULES } })}>
               {t('reset')}
             </button>
-          </fieldset>
+          </Section>
 
-          <fieldset>
-            <legend>{t('loadView')}</legend>
+          <Section id="myMaps" title={t('myMaps')} t={t}>
+            <form onSubmit={saveMap} className="load">
+              <input id="saveName" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder={t('mapName')} aria-label={t('mapName')} />
+              <button type="submit">{t('save')}</button>
+            </form>
+            {savedMaps.length === 0 ? (
+              <p className="hint">{t('noSaved')}</p>
+            ) : (
+              <ul className="saved">
+                {savedMaps.map((m) => (
+                  <li key={m.code}>
+                    <button onClick={() => loadCode(m.code)} title={m.code}>
+                      {m.name}
+                      {m.code.startsWith('C-') && <small>{t('customBadge')}</small>}
+                    </button>
+                    <button onClick={() => deleteSaved(m.code)} aria-label={t('deleteMap', { name: m.name })}>
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="hint">{t('savedWhere')}</p>
+          </Section>
+
+          <Section id="loadView" title={t('loadView')} t={t}>
             <form onSubmit={load} className="load">
               <input
                 id="codeIn"
@@ -278,7 +436,7 @@ export default function App({ saved }) {
             <Check id="names" checked={s.showNames} onChange={(v) => update({ showNames: v })}>
               {t('showNames')}
             </Check>
-          </fieldset>
+          </Section>
         </aside>
       </main>
 
@@ -286,5 +444,38 @@ export default function App({ saved }) {
       <HowItWorks t={t} />
       <footer>{t('footer')}</footer>
     </>
+  );
+}
+
+// A right-panel section whose header hides or shows it. Closed by default;
+// the ones the user opens are remembered in this browser.
+const OPEN_KEY = 'hexmap.open.v1';
+const readOpen = () => {
+  try {
+    return JSON.parse(localStorage.getItem(OPEN_KEY) || '[]');
+  } catch {
+    return [];
+  }
+};
+function Section({ id, title, t, children }) {
+  const [open, setOpen] = useState(() => readOpen().includes(id));
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try {
+      const list = readOpen().filter((k) => k !== id);
+      localStorage.setItem(OPEN_KEY, JSON.stringify(next ? [...list, id] : list));
+    } catch {}
+  };
+  return (
+    <fieldset className={open ? '' : 'closed'}>
+      <legend>
+        <button type="button" className="sechead" aria-expanded={open} onClick={toggle} title={t(open ? 'hideSection' : 'showSection')}>
+          <span>{title}</span>
+          <span className="chev" aria-hidden="true">▾</span>
+        </button>
+      </legend>
+      {open && children}
+    </fieldset>
   );
 }

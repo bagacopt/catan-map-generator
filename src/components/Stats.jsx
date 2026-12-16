@@ -16,7 +16,7 @@ export default function Stats({ map, t }) {
         <div className="bars">
           {RESOURCE_TERRAINS.map((k) => {
             const p = stats.perResource[k];
-            const avg = p.pips / p.hexes;
+            const avg = p.hexes ? p.pips / p.hexes : 0;
             return (
               <div className="bar" key={k}>
                 <span className="bname">{t('r.' + k)}</span>

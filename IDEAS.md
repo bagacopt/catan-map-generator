@@ -4,12 +4,15 @@ New features to add to catan-map-gen. Add one line per idea under **New ideas**;
 
 ## New ideas
 
-- 
+- TBD [Accounts for modified maps & and any other ideas.]
 
 ## In progress
 
 ## Done
 
+- Custom maps (be able to drag & drop map pieces)
+- Modify maps that are generated (turns into a custom map)
+- Save maps by name in "My maps" (this browser only until accounts exist)
 - Base game and 5–6 extension boards with balance rules
 - Seafarers New World (3–4 and 5–6)
 - Traders & Barbarians: Fishing on Catan, Merchant Trains

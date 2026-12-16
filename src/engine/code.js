@@ -11,7 +11,8 @@
 
 import { DEFAULT_RULES } from './generate.js';
 
-export function encodeMap({ ext56, seafarers, explorers, seed, rules }) {
+// The rule letters on their own (also used by custom map codes).
+export function encodeRules(rules, { ext56, seafarers, explorers } = {}) {
   const r = { ...DEFAULT_RULES, ...rules };
   let f = '';
   if (r.noAdjacentRed) f += 'R';
@@ -24,33 +25,45 @@ export function encodeMap({ ext56, seafarers, explorers, seed, rules }) {
   if (!seafarers && !explorers && r.tb === 2) f += 'M';
   f += `T${r.terrainSpread}P${r.maxCornerPips}`;
   if (seafarers) f += `I${r.minIsland}${r.minIslands}`;
+  return f;
+}
+
+export function decodeRules(str) {
+  const m = /^([RSDBCGFM]*)T([0-2])P(\d{1,2})(?:I([0-3])([0-6])?)?$/i.exec(String(str));
+  if (!m) return null;
+  const flags = m[1].toUpperCase();
+  return {
+    noAdjacentRed: flags.includes('R'),
+    noAdjacentSame: flags.includes('S'),
+    spreadRed: flags.includes('D'),
+    balanceResources: flags.includes('B'),
+    desertCenter: flags.includes('C'),
+    terrainSpread: Number(m[2]),
+    maxCornerPips: Number(m[3]),
+    gold: flags.includes('G'),
+    tb: flags.includes('F') ? 1 : flags.includes('M') ? 2 : 0,
+    minIsland: m[4] != null ? Number(m[4]) : DEFAULT_RULES.minIsland,
+    minIslands: m[5] != null ? Number(m[5]) : DEFAULT_RULES.minIslands,
+  };
+}
+
+export function encodeMap({ ext56, seafarers, explorers, seed, rules }) {
   const board = explorers ? 'P' : seafarers ? (ext56 ? 'X' : 'S') : ext56 ? 'E' : 'B';
-  return `${board}-${f}-${seed}`;
+  return `${board}-${encodeRules(rules, { ext56, seafarers, explorers })}-${seed}`;
 }
 
 export function decodeMap(code) {
   // Older codes started with a player count (3–6); 5 and 6 meant the extension.
-  const m = /^([BESXP3-6])-([RSDBCGFM]*)T([0-2])P(\d{1,2})(?:I([0-3])([0-6])?)?-([a-z0-9]{1,24})$/i.exec(String(code).trim());
+  const m = /^([BESXP3-6])-([A-Z0-9]+)-([a-z0-9]{1,24})$/i.exec(String(code).trim());
   if (!m) return null;
-  const flags = m[2].toUpperCase();
+  const rules = decodeRules(m[2]);
+  if (!rules) return null;
   const b = m[1].toUpperCase();
   return {
     ext56: b === 'E' || b === 'X' || b === '5' || b === '6',
     seafarers: b === 'S' || b === 'X',
     explorers: b === 'P',
-    seed: m[7].toLowerCase(),
-    rules: {
-      noAdjacentRed: flags.includes('R'),
-      noAdjacentSame: flags.includes('S'),
-      spreadRed: flags.includes('D'),
-      balanceResources: flags.includes('B'),
-      desertCenter: flags.includes('C'),
-      terrainSpread: Number(m[3]),
-      maxCornerPips: Number(m[4]),
-      gold: flags.includes('G'),
-      tb: flags.includes('F') ? 1 : flags.includes('M') ? 2 : 0,
-      minIsland: m[5] != null ? Number(m[5]) : DEFAULT_RULES.minIsland,
-      minIslands: m[6] != null ? Number(m[6]) : DEFAULT_RULES.minIslands,
-    },
+    seed: m[3].toLowerCase(),
+    rules,
   };
 }

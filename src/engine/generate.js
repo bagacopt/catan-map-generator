@@ -21,7 +21,7 @@ const MAX_ATTEMPTS = 4000;
 const TOKEN_BUDGET = 4000;
 
 const boardCache = new Map();
-function boardFor(mode) {
+export function boardFor(mode) {
   if (!boardCache.has(mode.id)) boardCache.set(mode.id, buildBoard(mode.rows));
   return boardCache.get(mode.id);
 }
@@ -253,7 +253,7 @@ function terrainOk(board, terrain, spread) {
   if (!spread) return true;
   if (spread >= 2) {
     return board.hexes.every(
-      (h) => terrain[h.id] === 'sea' || board.neighbors[h.id].every((n) => terrain[n] !== terrain[h.id]),
+      (h) => terrain[h.id] === 'sea' || terrain[h.id] == null || board.neighbors[h.id].every((n) => terrain[n] !== terrain[h.id]),
     );
   }
   // spread 1: no group of 3 or more of the same terrain
@@ -273,7 +273,7 @@ function terrainOk(board, terrain, spread) {
         }
       }
     }
-    if (size >= 3 && !NO_TOKEN.has(terrain[h.id])) return false;
+    if (size >= 3 && terrain[h.id] != null && !NO_TOKEN.has(terrain[h.id])) return false;
   }
   return true;
 }
@@ -348,7 +348,7 @@ export function computeStats(board, mode, terrain, tokens) {
     perResource[t].hexes++;
     perResource[t].pips += PIPS[n] || 0;
     if (isRed(n)) perResource[t].reds++;
-    perResource[t].numbers.push(n);
+    if (n != null) perResource[t].numbers.push(n);
   });
   for (const t of RESOURCE_TERRAINS) perResource[t].numbers.sort((a, b) => a - b);
   const totalPips = RESOURCE_TERRAINS.reduce((s, t) => s + perResource[t].pips, 0);
@@ -366,7 +366,7 @@ export function computeStats(board, mode, terrain, tokens) {
   return { perResource, gold: gold.sort((a, b) => a - b), islands: isl, totalPips, avgPips: totalPips / landHexes, maxCorner, bestCorner };
 }
 
-function checkRules(board, mode, r, terrain, tokens) {
+export function checkRules(board, mode, r, terrain, tokens) {
   const out = [];
   const pairs = [];
   board.hexes.forEach((h) => board.neighbors[h.id].forEach((n) => n > h.id && pairs.push([h.id, n])));
@@ -374,7 +374,7 @@ function checkRules(board, mode, r, terrain, tokens) {
   if (r.noAdjacentRed && pairs.some(([a, b]) => isRed(tk(a)) && isRed(tk(b)))) out.push('redTouch');
   if (r.noAdjacentSame && pairs.some(([a, b]) => tk(a) != null && tk(a) === tk(b))) out.push('sameTouch');
   if (!terrainOk(board, terrain, r.terrainSpread)) out.push('clumped');
-  if (!islandsOk(board, terrain, r)) out.push('islands');
+  if (mode.seafarers && !islandsOk(board, terrain, r)) out.push('islands');
   if (board.hexes.some((h) => terrain[h.id] === 'gold' && isRed(tokens[h.id]))) out.push('goldRed');
   const stats = computeStats(board, mode, terrain, tokens);
   if (r.maxCornerPips && stats.maxCorner > r.maxCornerPips) out.push('corner');
@@ -384,7 +384,7 @@ function checkRules(board, mode, r, terrain, tokens) {
     // Each resource's average pips per hex stays within 0.8 of the board average.
     const off = RESOURCE_TERRAINS.filter((t) => {
       const p = stats.perResource[t];
-      return Math.abs(p.pips / p.hexes - stats.avgPips) > 0.8;
+      return p.hexes > 0 && Math.abs(p.pips / p.hexes - stats.avgPips) > 0.8;
     });
     if (off.length) out.push('uneven');
   }

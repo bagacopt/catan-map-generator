@@ -61,6 +61,9 @@ Balance rules the user can turn on or off:
 - Zoom and pan on the map: mouse wheel, pinch, drag, or the + / − / Fit buttons.
 - Language switch: English and Português (PT-PT). Text lives in `src/i18n.js`; add a language by adding a block with the same keys.
 - Terrain hexes drawn as picture tiles; names can be shown with "Show terrain names".
+- Custom maps: "Edit this map" turns any generated map into a custom one. Drag a hex, number or harbor onto another to swap them (or tap one, then tap where it goes); drag pieces off the board to put them back in the box; "Empty the board" starts from scratch with every piece in the "In the box" tray. Only the pieces in your set can be used. Undo, discard and a rule check (shown as a warning, never a block) come with it.
+- Right-panel sections (Your pieces, Other expansions, Balance rules, My maps, Load a map) start closed and open or shut by clicking their title; the page remembers which you opened in this browser.
+- My maps: save any map (generated or custom) under a name. Saved maps stay in this browser only (no accounts yet).
 
 ## Run it
 
@@ -86,5 +89,15 @@ The code is not put in the page's web address.
 | `F` / `M` | Traders & Barbarians: Fishing on Catan / Merchant Trains |
 | `G`, `I23` | Seafarers only: gold fields in; smallest island 2 hexes, at least 3 islands |
 | `k3mx9a` | seed |
+
+Custom maps have codes starting `C-`. A map you edited from a generated one is written as that map plus the changes, e.g. `C-B-RSDBT1P12-k3mx9a~kBTqS`. A map built from scratch packs the whole board, about 45–75 characters. These codes are case-sensitive. Older long codes (with dots) still load. See DOCS.md.
+
+On the online site, a finished custom map also gets a short code such as `C-k3mx9a`. The full code is saved once in the Supabase project `catan-map-gen` and the short code looks it up, so anyone can load it. No accounts are needed. Where the server can't be reached (offline, or the claude.ai preview, which blocks outside servers), the page shows the full code instead.
+
+## Putting it online (GitHub Pages)
+
+`.github/workflows/deploy.yml` tests, builds and publishes the site each time you push to `main`. One-time setup in the GitHub repo: **Settings → Pages → Source: GitHub Actions**. The site then lives at `https://<your-user>.github.io/catan-map-gen/`.
+
+The Supabase setup (table and the two functions `save_map` / `get_map`) is in `supabase/maps.sql`. The address and publishable key are in `src/online.js`; that key is meant to be public, and it can only call those two functions. You can override both with `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY`.
 
 See [DOCS.md](DOCS.md) for how the generator works inside.
